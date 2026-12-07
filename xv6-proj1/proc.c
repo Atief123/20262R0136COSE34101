@@ -88,6 +88,7 @@ allocproc(void)
 found:
   p->state = EMBRYO;
   p->pid = nextpid++;
+  p->priority = 5;
 
   release(&ptable.lock);
 
@@ -197,6 +198,7 @@ fork(void)
     return -1;
   }
   np->sz = curproc->sz;
+  np->priority = curproc->priority;
   np->parent = curproc;
   *np->tf = *curproc->tf;
 
@@ -542,9 +544,13 @@ setnice(int pid, int nice)
     struct proc *p;
     acquire(&ptable.lock);
 
-    /* ******************** */
-    /* * WRITE YOUR CODE    */
-    /* ******************** */
+    for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+      if(p->state != UNUSED && p->pid == pid){
+        p->priority = nice;
+        release(&ptable.lock);
+        return 0;
+      }
+    }
 
     release(&ptable.lock);
     return -1;
@@ -556,9 +562,13 @@ getnice(int pid)
     struct proc *p;
     acquire(&ptable.lock);
     
-    /* ******************** */
-    /* * WRITE YOUR CODE    */
-    /* ******************** */
+    for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+      if(p->state != UNUSED && p->pid == pid){
+        int nice = p->priority;
+        release(&ptable.lock);
+        return nice;
+      }
+    }
 
     release(&ptable.lock);
     return -1;
@@ -568,12 +578,21 @@ void
 ps(void)
 {
     struct proc *p;
+    char *state;
     acquire(&ptable.lock);
     cprintf("name\tpid\tppid\tmem\tprio\tstate\n");
 
-    /* ******************** */
-    /* * WRITE YOUR CODE    */
-    /* ******************** */
+    for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+      if(p->state == RUNNING)       state = "RUNNING";
+      else if(p->state == RUNNABLE) state = "RUNNABLE";
+      else if(p->state == SLEEPING) state = "SLEEPING";
+      else continue;
+
+      cprintf("%s\t%d\t%d\t%d\t%d\t%s\n",
+          p->name, p->pid,
+          p->parent ? p->parent->pid : -1,
+          p->sz, p->priority, state);
+    }
 
     release(&ptable.lock);
     return;

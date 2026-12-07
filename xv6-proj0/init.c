@@ -21,6 +21,8 @@ main(void)
 
   for(;;){
     printf(1, "init: starting sh\n");
+     printf(1, "ID: 2025320027\n"); 
+     printf(1, "Name: Ahmad Atief Adham Bin Mohd Nazri\n");
     pid = fork();
     if(pid < 0){
       printf(1, "init: fork failed\n");
