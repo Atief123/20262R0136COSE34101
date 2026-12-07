@@ -318,7 +318,6 @@ copyuvm(pde_t *pgdir, uint sz)
   pde_t *d;
   pte_t *pte;
   uint pa, i, flags;
-  char *mem;
 
   if((d = setupkvm()) == 0)
     return 0;
@@ -327,24 +326,24 @@ copyuvm(pde_t *pgdir, uint sz)
       panic("copyuvm: pte should exist");
     if(!(*pte & PTE_P))
       panic("copyuvm: page not present");
+
+    *pte &= ~PTE_W;                 // parent becomes read-only
     pa = PTE_ADDR(*pte);
-    flags = PTE_FLAGS(*pte);
-    if((mem = kalloc()) == 0)
+    flags = PTE_FLAGS(*pte);        // read AFTER clearing PTE_W
+
+    if(mappages(d, (void*)i, PGSIZE, pa, flags) < 0)
       goto bad;
-    memmove(mem, (char*)P2V(pa), PGSIZE);
-    if(mappages(d, (void*)i, PGSIZE, V2P(mem), flags) < 0) {
-      kfree(mem);
-      goto bad;
-    }
+    inc_refcount(pa);               // only after the mapping succeeded
   }
+  lcr3(V2P(pgdir));                 // flush the parent's TLB
   return d;
 
 bad:
   freevm(d);
+  lcr3(V2P(pgdir));
   return 0;
 }
 
-//PAGEBREAK!
 // Map user virtual address to kernel address.
 char*
 uva2ka(pde_t *pgdir, char *uva)
@@ -388,13 +387,40 @@ copyout(pde_t *pgdir, uint va, void *p, uint len)
 void
 page_fault(void)
 {
+  struct proc *p = myproc();
   uint va = rcr2();
-  if(va < 0) {
-    panic("Invalid access");
-    return;
+  pte_t *pte;
+  uint pa;
+  char *mem;
+
+  if(p == 0)
+    panic("page_fault: no process");
+  if(va >= KERNBASE || va >= p->sz)
+    goto bad;
+  if((pte = walkpgdir(p->pgdir, (void*)va, 0)) == 0)
+    goto bad;
+  if(!(*pte & PTE_P) || !(*pte & PTE_U))   // also catches the guard page
+    goto bad;
+  if(*pte & PTE_W)                         // already writable: not a CoW fault
+    goto bad;
+
+  pa = PTE_ADDR(*pte);
+
+  if(get_refcount(pa) > 1){                // shared: copy
+    if((mem = kalloc()) == 0)
+      goto bad;                            // out of memory
+    memmove(mem, (char*)P2V(pa), PGSIZE);
+    *pte = V2P(mem) | PTE_FLAGS(*pte) | PTE_W;
+    kfree((char*)P2V(pa));                 // drop our reference to the original
+  } else {                                 // last owner: just make it writable
+    *pte |= PTE_W;
   }
-  
+  lcr3(V2P(p->pgdir));                     // flush TLB
   return;
+
+bad:
+  cprintf("pid %d %s: illegal access at 0x%x, killed\n", p->pid, p->name, va);
+  p->killed = 1;
 }
 
 //PAGEBREAK!
